@@ -1,0 +1,16 @@
+.git
+.github
+.venv
+__pycache__
+*.pyc
+*.log
+.env
+*.env
+config.yaml
+vrchat_session.json
+data/
+docs/
+node_modules/
+tests/
+.claude/
+.vscode/
