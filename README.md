@@ -76,6 +76,20 @@ uv run --frozen -m kokuchi.bot
 
 or alternatively use `run.bat` / `run.sh`
 
+### Run with Docker
+
+Make sure `.env`, `config.yaml`, and `./keys/gcp.json` are in place, then run:
+
+```bash
+docker compose up -d --build
+docker compose logs -f
+```
+
+Notes:
+- `LOG_TO_FILE` defaults to `true` locally (writes `bot.log`), and is set to `false` in the container so logs go to stdout with Docker `json-file` rotation (`10m` × `3`).
+- `GOOGLE_APPLICATION_CREDENTIALS` is overridden to `/run/secrets/gcp.json` inside the container, mounting `./keys/gcp.json` read-only.
+- If `DISCORD_TOKEN` is already injected via environment variables (e.g., `env_file`), the `.env` file does not need to be mounted on disk.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development environment setup, commands, architecture, and coding guidelines.

@@ -73,13 +73,14 @@ def load_environment(env_file: str) -> bool:
         return False
 
 # Configure logging
+_log_handlers: list[logging.Handler] = [logging.StreamHandler()]
+if os.environ.get("LOG_TO_FILE", "true").lower() not in ("0", "false", "no"):
+    _log_handlers.append(logging.FileHandler("bot.log"))
+
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.StreamHandler(),
-        logging.FileHandler("bot.log")
-    ]
+    handlers=_log_handlers,
 )
 logger = logging.getLogger(__name__)
 
@@ -360,12 +361,13 @@ async def main() -> None:
     # Parse command-line arguments
     args = parse_arguments()
 
-    # Ensure required files exist before doing anything else
-    ensure_env_exists(args.env)
+    # Ensure required files exist before doing anything else.
+    # Allow running purely from injected environment variables (e.g., Docker Compose env_file).
+    if os.path.exists(args.env):
+        load_environment(args.env)
+    elif not os.environ.get("DISCORD_TOKEN"):
+        ensure_env_exists(args.env)
     ensure_config_exists()
-
-    # Load environment from specified file
-    load_environment(args.env)
 
     # Load configuration
     try:

@@ -1,0 +1,17 @@
+services:
+  kokuchi-kun:
+    build: .
+    container_name: kokuchi-kun
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      LOG_TO_FILE: "false"
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gcp.json
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./keys/gcp.json:/run/secrets/gcp.json:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
