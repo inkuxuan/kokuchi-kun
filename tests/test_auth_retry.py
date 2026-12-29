@@ -2,7 +2,7 @@ import asyncio
 import unittest
 from unittest.mock import MagicMock, AsyncMock, patch
 from kokuchi.services.vrchat_api import VRChatAPI
-from kokuchi.common.models import AuthResult, ApiResult
+from kokuchi.common.models import AuthResult, ApiResult, OtpResponse
 from vrchatapi.exceptions import UnauthorizedException, ApiException
 from kokuchi.common.messages import Messages
 
@@ -45,7 +45,7 @@ class TestVRChatAPIAuth(unittest.IsolatedAsyncioTestCase):
         auth_api.verify2_fa.side_effect = [bad_req, None]
 
         # OTP callback returns "wrong" then "correct"
-        self.api.otp_callback.side_effect = ["wrong", "correct"]
+        self.api.otp_callback.side_effect = [OtpResponse(code="wrong"), OtpResponse(code="correct")]
 
         # Run
         result = await self.api._authenticate()

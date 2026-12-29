@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any, TYPE_CHECKING
@@ -16,7 +17,7 @@ from vrchatapi.models.create_calendar_event_request import CreateCalendarEventRe
 from vrchatapi.models.two_factor_auth_code import TwoFactorAuthCode
 from vrchatapi.models.two_factor_email_code import TwoFactorEmailCode
 from kokuchi.common.messages import Messages
-from kokuchi.common.models import AuthResult, ApiResult
+from kokuchi.common.models import AuthResult, ApiResult, OtpResponse
 
 if TYPE_CHECKING:
     from kokuchi.state.persistence import Persistence
@@ -33,18 +34,34 @@ class VRChatAPI:
         self.current_user: Any = None
         self.persistence = persistence
         self.failed_posts: list[dict[str, str]] = []  # Store failed posts for retry
-        self.otp_callback: Callable[[str], Any] | None = None  # Callback function to request OTP
+        self.otp_callback: Callable[..., Any] | None = None  # Callback function to request OTP
 
-    def set_otp_callback(self, callback: Callable[[str], Any]) -> None:
+    def set_otp_callback(self, callback: Callable[..., Any]) -> None:
         """Set the callback function to request OTP"""
         self.otp_callback = callback
+
+    def _matches_configured_account(self) -> bool:
+        """Check whether self.current_user matches the configured username or email."""
+        if not self.current_user:
+            return False
+        current_username = getattr(self.current_user, 'username', None)
+        if isinstance(current_username, str) and current_username.lower() == self.username.lower():
+            return True
+        if '@' in self.username:
+            obfuscated = getattr(self.current_user, 'obfuscated_email', None)
+            if isinstance(obfuscated, str) and obfuscated:
+                pattern = re.escape(obfuscated)
+                pattern = re.sub(r'(\\\*)+', '.*', pattern)
+                if re.fullmatch(pattern, self.username, flags=re.IGNORECASE):
+                    return True
+        return False
 
     async def initialize(self) -> AuthResult:
         """Initialize and authenticate with VRChat"""
         # Try to authenticate with saved cookies first
         if await self._try_cookie_auth():
             # Verify the cached session belongs to the configured account
-            if self.current_user.username.lower() != self.username.lower():
+            if not self._matches_configured_account():
                 logger.warning(Messages.Log.USERNAME_MISMATCH.format(
                     self.current_user.username, self.username))
                 await self._invalidate_cookies()
@@ -278,32 +295,46 @@ class VRChatAPI:
         if not self.otp_callback:
             return AuthResult(success=False, error=Messages.Error.OTP_CALLBACK_NOT_SET)
 
+        retry_message: str | None = None
         while True:
-            otp = await self.otp_callback(otp_type)
-            if not otp:
+            otp_response: OtpResponse | None = await self.otp_callback(
+                otp_type, retry_message=retry_message
+            )
+            if not otp_response or not otp_response.code:
                 return AuthResult(success=False, error=Messages.Error.NO_OTP_PROVIDED)
 
             try:
                 if otp_type == "Email 2FA":
-                    verify_method(two_factor_email_code=TwoFactorEmailCode(code=otp))
+                    verify_method(two_factor_email_code=TwoFactorEmailCode(code=otp_response.code))
                 else:
-                    verify_method(two_factor_auth_code=TwoFactorAuthCode(code=otp))
+                    verify_method(two_factor_auth_code=TwoFactorAuthCode(code=otp_response.code))
 
                 logger.info(Messages.Log.TOTP_2FA_SUCCESS if otp_type == "TOTP 2FA" else Messages.Log.EMAIL_2FA_SUCCESS)
+                if otp_response.on_result:
+                    await otp_response.on_result(True, None)
                 return AuthResult(success=True)
             except ApiException as e:
                 if e.status == 400:
                     logger.warning(Messages.Log.TOTP_INVALID)
+                    if otp_response.on_result:
+                        await otp_response.on_result(False, None)
+                    retry_message = Messages.Discord.OTP_INVALID
                     continue
                 log_msg = Messages.Log.TOTP_2FA_FAIL if otp_type == "TOTP 2FA" else Messages.Log.EMAIL_2FA_FAIL
                 err_msg = Messages.Error.TOTP_2FA_FAIL if otp_type == "TOTP 2FA" else Messages.Error.EMAIL_2FA_FAIL
+                formatted_err = err_msg.format(str(e))
                 logger.error(log_msg.format(str(e)))
-                return AuthResult(success=False, error=err_msg.format(str(e)))
+                if otp_response.on_result:
+                    await otp_response.on_result(False, formatted_err)
+                return AuthResult(success=False, error=formatted_err)
             except Exception as e:
                 log_msg = Messages.Log.TOTP_2FA_FAIL if otp_type == "TOTP 2FA" else Messages.Log.EMAIL_2FA_FAIL
                 err_msg = Messages.Error.TOTP_2FA_FAIL if otp_type == "TOTP 2FA" else Messages.Error.EMAIL_2FA_FAIL
+                formatted_err = err_msg.format(str(e))
                 logger.error(log_msg.format(str(e)))
-                return AuthResult(success=False, error=err_msg.format(str(e)))
+                if otp_response.on_result:
+                    await otp_response.on_result(False, formatted_err)
+                return AuthResult(success=False, error=formatted_err)
 
     def _verify_after_2fa(self, auth_api: AuthenticationApi) -> AuthResult:
         """After completing 2FA, verify the user is authenticated."""
@@ -337,7 +368,7 @@ class VRChatAPI:
             self.authenticated = True
 
             # Verify the session belongs to the configured account
-            if self.current_user.username.lower() != self.username.lower():
+            if not self._matches_configured_account():
                 logger.warning(Messages.Log.USERNAME_MISMATCH.format(
                     self.current_user.username, self.username))
                 await self._invalidate_cookies()

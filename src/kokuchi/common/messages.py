@@ -80,6 +80,9 @@ class Messages:
         REAUTH_TRIGGERED = "Re-authentication triggered by {}"
         TOTP_INVALID = "Invalid TOTP code provided, asking again..."
         USERNAME_MISMATCH = "Cookie session belongs to '{}' but configured account is '{}', invalidating cached session"
+        EMAIL_USERNAME_WARNING = "VRCHAT_USERNAME is configured as an email ('{}'); please set it to the VRChat username '{}' instead"
+        EMAIL_USERNAME_DM_ERROR = "Failed to DM admin about VRCHAT_USERNAME email warning: {}"
+        OTP_REACTION_ERROR = "Failed to add reaction to OTP message: {}"
         COOKIES_INVALIDATED = "Cached session cookies invalidated"
         LOGIN_FAIL_DM_ERROR = "Failed to DM admin about login failure: {}"
 
@@ -95,6 +98,7 @@ class Messages:
         BOT_ONLINE = "Bot is online! 🟢 \nNow logging in VRChat..."
         LOGGED_IN = "Logged into VRChat as {} ✅\nManaging group: {}"
         LOGIN_FAIL = "⚠️ VRChat login failed: {}"
+        EMAIL_USERNAME_WARNING = "⚠️ `VRCHAT_USERNAME` にメールアドレス（`{}`）が設定されています。VRChat のログインユーザー名（`{}`）に変更することを推奨します。"
 
         # Announcement Cog
         ALREADY_BOOKED = "この告知は既に予約されています。"
