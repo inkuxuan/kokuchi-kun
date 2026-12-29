@@ -37,15 +37,25 @@ class AuthCog(commands.Cog):
         self.vrchat_api.set_otp_result_callback(self._on_otp_result)
 
     async def _on_otp_result(self, success: bool) -> None:
-        """React to the admin's OTP reply message when verification succeeds."""
-        if not success or self._last_otp_reply is None:
+        """React to the admin's OTP reply message and notify via DM on failure."""
+        if self._last_otp_reply is None:
             return
         reply_msg = self._last_otp_reply
         self._last_otp_reply = None
-        try:
-            await reply_msg.add_reaction("✅")
-        except Exception as e:
-            logger.warning(Messages.Log.OTP_REACTION_ERROR.format(e))
+        if success:
+            try:
+                await reply_msg.add_reaction("✅")
+            except Exception as e:
+                logger.warning(Messages.Log.OTP_REACTION_ERROR.format(e))
+        else:
+            try:
+                await reply_msg.add_reaction("❌")
+            except Exception as e:
+                logger.warning(Messages.Log.OTP_REACTION_ERROR.format(e))
+            try:
+                await reply_msg.reply(Messages.Discord.OTP_INVALID)
+            except Exception as e:
+                logger.warning(Messages.Log.OTP_REACTION_ERROR.format(e))
 
     async def _request_otp(self, otp_type: str) -> str | None:
         """Request OTP from the configured admin user via DM"""

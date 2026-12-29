@@ -55,7 +55,7 @@ class TestOtpSuccessReaction:
         assert cog._last_otp_reply is None
 
     @pytest.mark.asyncio
-    async def test_no_reaction_on_otp_failure(self):
+    async def test_failure_reacts_and_replies_with_invalid_message(self):
         bot = MagicMock()
         config = {'discord': {'admin_id': '12345'}}
         vrchat_api = MagicMock()
@@ -66,5 +66,6 @@ class TestOtpSuccessReaction:
 
         await cog._on_otp_result(False)
 
-        reply_msg.add_reaction.assert_not_awaited()
-        assert cog._last_otp_reply is reply_msg
+        reply_msg.add_reaction.assert_awaited_once_with("❌")
+        reply_msg.reply.assert_awaited_once()
+        assert cog._last_otp_reply is None
