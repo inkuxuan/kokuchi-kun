@@ -232,6 +232,24 @@ class TestCogs:
         mock_interaction.response.send_message.assert_called_once()
 
     @pytest.mark.asyncio
+    async def test_admin_list_command_dm_lists_all_guilds(self, admin_cog, mock_interaction, mock_admin_member):
+        """Test that /list in DMs queries all guilds and includes guild labels."""
+        mock_interaction.user = mock_admin_member
+        mock_interaction.guild = None
+
+        guild_obj = MagicMock()
+        guild_obj.name = "Test Guild"
+        admin_cog.bot.get_guild.return_value = guild_obj
+
+        await admin_cog.list_jobs.callback(admin_cog, mock_interaction)
+
+        admin_cog.state_manager.scheduler.list_jobs.assert_called_once_with(guild_id=None)
+        mock_interaction.response.send_message.assert_called_once()
+        _, kwargs = mock_interaction.response.send_message.call_args
+        embed = kwargs["embed"]
+        assert "Guild: Test Guild" in embed.fields[0].value
+
+    @pytest.mark.asyncio
     async def test_admin_cancel_command(self, admin_cog, mock_interaction, mock_admin_member, mock_persistence):
         """Test the cancel command in AdminCog."""
         mock_interaction.user = mock_admin_member
