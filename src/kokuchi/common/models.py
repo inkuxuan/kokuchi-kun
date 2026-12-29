@@ -1,5 +1,12 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, asdict
 from typing import Any
+
+
+@dataclass
+class OtpResponse:
+    code: str
+    on_result: Callable[[bool, str | None], Awaitable[None]] | None = None
 
 
 @dataclass

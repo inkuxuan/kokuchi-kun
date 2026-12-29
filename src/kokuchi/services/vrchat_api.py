@@ -17,7 +17,7 @@ from vrchatapi.models.create_calendar_event_request import CreateCalendarEventRe
 from vrchatapi.models.two_factor_auth_code import TwoFactorAuthCode
 from vrchatapi.models.two_factor_email_code import TwoFactorEmailCode
 from kokuchi.common.messages import Messages
-from kokuchi.common.models import AuthResult, ApiResult
+from kokuchi.common.models import AuthResult, ApiResult, OtpResponse
 
 if TYPE_CHECKING:
     from kokuchi.state.persistence import Persistence
@@ -34,16 +34,11 @@ class VRChatAPI:
         self.current_user: Any = None
         self.persistence = persistence
         self.failed_posts: list[dict[str, str]] = []  # Store failed posts for retry
-        self.otp_callback: Callable[[str], Any] | None = None  # Callback function to request OTP
-        self.otp_result_callback: Callable[[bool], Any] | None = None  # Callback for OTP verification result
+        self.otp_callback: Callable[..., Any] | None = None  # Callback function to request OTP
 
-    def set_otp_callback(self, callback: Callable[[str], Any]) -> None:
+    def set_otp_callback(self, callback: Callable[..., Any]) -> None:
         """Set the callback function to request OTP"""
         self.otp_callback = callback
-
-    def set_otp_result_callback(self, callback: Callable[[bool], Any]) -> None:
-        """Set the callback function invoked after OTP verification (True on success)."""
-        self.otp_result_callback = callback
 
     def _matches_configured_account(self) -> bool:
         """Check whether self.current_user matches the configured username or email."""
@@ -300,36 +295,46 @@ class VRChatAPI:
         if not self.otp_callback:
             return AuthResult(success=False, error=Messages.Error.OTP_CALLBACK_NOT_SET)
 
+        retry_message: str | None = None
         while True:
-            otp = await self.otp_callback(otp_type)
-            if not otp:
+            otp_response: OtpResponse | None = await self.otp_callback(
+                otp_type, retry_message=retry_message
+            )
+            if not otp_response or not otp_response.code:
                 return AuthResult(success=False, error=Messages.Error.NO_OTP_PROVIDED)
 
             try:
                 if otp_type == "Email 2FA":
-                    verify_method(two_factor_email_code=TwoFactorEmailCode(code=otp))
+                    verify_method(two_factor_email_code=TwoFactorEmailCode(code=otp_response.code))
                 else:
-                    verify_method(two_factor_auth_code=TwoFactorAuthCode(code=otp))
+                    verify_method(two_factor_auth_code=TwoFactorAuthCode(code=otp_response.code))
 
                 logger.info(Messages.Log.TOTP_2FA_SUCCESS if otp_type == "TOTP 2FA" else Messages.Log.EMAIL_2FA_SUCCESS)
-                if self.otp_result_callback:
-                    await self.otp_result_callback(True)
+                if otp_response.on_result:
+                    await otp_response.on_result(True, None)
                 return AuthResult(success=True)
             except ApiException as e:
                 if e.status == 400:
                     logger.warning(Messages.Log.TOTP_INVALID)
-                    if self.otp_result_callback:
-                        await self.otp_result_callback(False)
+                    if otp_response.on_result:
+                        await otp_response.on_result(False, None)
+                    retry_message = Messages.Discord.OTP_INVALID
                     continue
                 log_msg = Messages.Log.TOTP_2FA_FAIL if otp_type == "TOTP 2FA" else Messages.Log.EMAIL_2FA_FAIL
                 err_msg = Messages.Error.TOTP_2FA_FAIL if otp_type == "TOTP 2FA" else Messages.Error.EMAIL_2FA_FAIL
+                formatted_err = err_msg.format(str(e))
                 logger.error(log_msg.format(str(e)))
-                return AuthResult(success=False, error=err_msg.format(str(e)))
+                if otp_response.on_result:
+                    await otp_response.on_result(False, formatted_err)
+                return AuthResult(success=False, error=formatted_err)
             except Exception as e:
                 log_msg = Messages.Log.TOTP_2FA_FAIL if otp_type == "TOTP 2FA" else Messages.Log.EMAIL_2FA_FAIL
                 err_msg = Messages.Error.TOTP_2FA_FAIL if otp_type == "TOTP 2FA" else Messages.Error.EMAIL_2FA_FAIL
+                formatted_err = err_msg.format(str(e))
                 logger.error(log_msg.format(str(e)))
-                return AuthResult(success=False, error=err_msg.format(str(e)))
+                if otp_response.on_result:
+                    await otp_response.on_result(False, formatted_err)
+                return AuthResult(success=False, error=formatted_err)
 
     def _verify_after_2fa(self, auth_api: AuthenticationApi) -> AuthResult:
         """After completing 2FA, verify the user is authenticated."""

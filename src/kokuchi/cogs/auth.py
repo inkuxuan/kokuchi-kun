@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
-import asyncio
+from typing import TYPE_CHECKING
+
 import discord
 from discord.ext import commands
 from kokuchi.common.messages import Messages
-from typing import TYPE_CHECKING
+from kokuchi.common.models import OtpResponse
 
 if TYPE_CHECKING:
     from kokuchi.services.vrchat_api import VRChatAPI
@@ -29,36 +31,15 @@ class AuthCog(commands.Cog):
         # Bot-level admin user ID (receives OTP DMs)
         self.admin_id: str | None = config['discord'].get('admin_id')
 
-        self.otp_requests: dict[str, dict] = {}  # request_id -> {'future': Future, 'message_id': int}
-        self._last_otp_reply: discord.Message | None = None
+        self.otp_requests: dict[str, dict] = {}  # request_id -> {'future': Future[Message], 'message_id': int}
 
-        # Set up OTP callbacks for VRChat API
+        # Set up OTP callback for VRChat API
         self.vrchat_api.set_otp_callback(self._request_otp)
-        self.vrchat_api.set_otp_result_callback(self._on_otp_result)
 
-    async def _on_otp_result(self, success: bool) -> None:
-        """React to the admin's OTP reply message and notify via DM on failure."""
-        if self._last_otp_reply is None:
-            return
-        reply_msg = self._last_otp_reply
-        self._last_otp_reply = None
-        if success:
-            try:
-                await reply_msg.add_reaction("✅")
-            except Exception as e:
-                logger.warning(Messages.Log.OTP_REACTION_ERROR.format(e))
-        else:
-            try:
-                await reply_msg.add_reaction("❌")
-            except Exception as e:
-                logger.warning(Messages.Log.OTP_REACTION_ERROR.format(e))
-            try:
-                await reply_msg.reply(Messages.Discord.OTP_INVALID)
-            except Exception as e:
-                logger.warning(Messages.Log.OTP_REACTION_ERROR.format(e))
-
-    async def _request_otp(self, otp_type: str) -> str | None:
-        """Request OTP from the configured admin user via DM"""
+    async def _request_otp(
+        self, otp_type: str, *, retry_message: str | None = None
+    ) -> OtpResponse | None:
+        """Request OTP from the configured admin user via DM."""
         if not self.admin_id:
             logger.error(Messages.Log.OTP_DM_USER_NOT_CONFIGURED)
             return None
@@ -69,50 +50,56 @@ class AuthCog(commands.Cog):
             logger.error(Messages.Log.OTP_DM_USER_NOT_FOUND)
             return None
 
-        # Create a unique request ID
         request_id = str(uuid.uuid4())
+        future: asyncio.Future[discord.Message] = asyncio.Future()
 
-        # Create a future to wait for the response
-        future: asyncio.Future[str] = asyncio.Future()
+        prompt = Messages.Discord.OTP_REQUEST_DM.format(otp_type=otp_type)
+        if retry_message:
+            prompt = f"{retry_message}\n{prompt}"
 
-        # Open DM channel and send request
         dm_channel = await user.create_dm()
-        message = await dm_channel.send(Messages.Discord.OTP_REQUEST_DM.format(otp_type=otp_type))
+        prompt_message = await dm_channel.send(prompt)
 
-        # Store request with the sent message ID for reply-to verification
-        self.otp_requests[request_id] = {'future': future, 'message_id': message.id}
+        self.otp_requests[request_id] = {'future': future, 'message_id': prompt_message.id}
 
         try:
-            # Wait for response with timeout
-            otp = await asyncio.wait_for(future, timeout=300)  # 5 minute timeout
-            return otp
+            reply_msg = await asyncio.wait_for(future, timeout=300)  # 5 minute timeout
         except asyncio.TimeoutError:
-            await message.edit(content=Messages.Discord.OTP_TIMEOUT_DM)
+            await prompt_message.edit(content=Messages.Discord.OTP_TIMEOUT_DM)
             return None
         finally:
-            # Clean up
-            if request_id in self.otp_requests:
-                del self.otp_requests[request_id]
+            self.otp_requests.pop(request_id, None)
+
+        async def _on_result(success: bool, error: str | None = None) -> None:
+            emoji = "✅" if success else "❌"
+            try:
+                await reply_msg.add_reaction(emoji)
+            except Exception as e:
+                logger.warning(Messages.Log.OTP_REACTION_ERROR.format(e))
+            if not success and error:
+                try:
+                    await reply_msg.reply(error)
+                except Exception as e:
+                    logger.warning(Messages.Log.OTP_REACTION_ERROR.format(e))
+
+        return OtpResponse(code=reply_msg.content.strip(), on_result=_on_result)
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
-        """Handle DM messages for OTP responses (reply-to only)"""
+        """Handle DM messages for OTP responses (reply-to only)."""
         if message.author.bot:
             return
 
-        # Only handle DMs from the configured admin
         if not isinstance(message.channel, discord.DMChannel):
             return
 
         if not self.admin_id or str(message.author.id) != self.admin_id:
             return
 
-        # Only accept reply-to messages that match a pending OTP request
         if not message.reference or not message.reference.message_id:
             return
 
-        for request_id, request in list(self.otp_requests.items()):
+        for request in list(self.otp_requests.values()):
             if not request['future'].done() and message.reference.message_id == request['message_id']:
-                self._last_otp_reply = message
-                request['future'].set_result(message.content.strip())
+                request['future'].set_result(message)
                 return
