@@ -310,6 +310,19 @@ class VRChatAnnounceBot(commands.Bot):
 
             logger.info(Messages.Log.VRC_API_INIT_SUCCESS)
 
+            # Warn admin if VRCHAT_USERNAME is configured as an email address instead of username
+            if '@' in self.vrchat_api.username and auth_result.username:
+                logger.warning(Messages.Log.EMAIL_USERNAME_WARNING.format(
+                    self.vrchat_api.username, auth_result.username))
+                admin_id = self.config['discord'].get('admin_id')
+                if admin_id:
+                    try:
+                        admin_user = await self.fetch_user(int(admin_id))
+                        await admin_user.send(Messages.Discord.EMAIL_USERNAME_WARNING.format(
+                            self.vrchat_api.username, auth_result.username))
+                    except Exception as dm_err:
+                        logger.error(Messages.Log.EMAIL_USERNAME_DM_ERROR.format(dm_err))
+
             # Send login confirmation to first channel of each guild, with group name
             display_name = auth_result.display_name or 'Unknown'
             for guild_conf in self.config['discord']['guilds']:

@@ -30,9 +30,22 @@ class AuthCog(commands.Cog):
         self.admin_id: str | None = config['discord'].get('admin_id')
 
         self.otp_requests: dict[str, dict] = {}  # request_id -> {'future': Future, 'message_id': int}
+        self._last_otp_reply: discord.Message | None = None
 
-        # Set up OTP callback for VRChat API
+        # Set up OTP callbacks for VRChat API
         self.vrchat_api.set_otp_callback(self._request_otp)
+        self.vrchat_api.set_otp_result_callback(self._on_otp_result)
+
+    async def _on_otp_result(self, success: bool) -> None:
+        """React to the admin's OTP reply message when verification succeeds."""
+        if not success or self._last_otp_reply is None:
+            return
+        reply_msg = self._last_otp_reply
+        self._last_otp_reply = None
+        try:
+            await reply_msg.add_reaction("✅")
+        except Exception as e:
+            logger.warning(Messages.Log.OTP_REACTION_ERROR.format(e))
 
     async def _request_otp(self, otp_type: str) -> str | None:
         """Request OTP from the configured admin user via DM"""
@@ -90,5 +103,6 @@ class AuthCog(commands.Cog):
 
         for request_id, request in list(self.otp_requests.items()):
             if not request['future'].done() and message.reference.message_id == request['message_id']:
+                self._last_otp_reply = message
                 request['future'].set_result(message.content.strip())
                 return

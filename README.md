@@ -44,7 +44,7 @@ You need these external information setup for .env:
 - A [Discord Bot](https://discord.com/developers/home) Token
 - An [OpenRouter](https://openrouter.ai/) API Key
   - Yes, you need to pay for it, unless you change config.yaml to use a free model (which could fail)
-- A VRChat account for the bot (OTP 2FA recommended)
+- A VRChat account for the bot (OTP 2FA recommended; set `VRCHAT_USERNAME` to the VRChat **username**, not the email address)
 - A Google Cloud Platform [Firestore database](https://console.cloud.google.com/firestore/databases), and a Service Account for the bot (set the path to ADC JSON file at `GOOGLE_APPLICATION_CREDENTIALS`)
   - The bot is unlikely to use up your GCP free tier so no worry on bills
 

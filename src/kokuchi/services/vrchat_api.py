@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any, TYPE_CHECKING
@@ -34,17 +35,38 @@ class VRChatAPI:
         self.persistence = persistence
         self.failed_posts: list[dict[str, str]] = []  # Store failed posts for retry
         self.otp_callback: Callable[[str], Any] | None = None  # Callback function to request OTP
+        self.otp_result_callback: Callable[[bool], Any] | None = None  # Callback for OTP verification result
 
     def set_otp_callback(self, callback: Callable[[str], Any]) -> None:
         """Set the callback function to request OTP"""
         self.otp_callback = callback
+
+    def set_otp_result_callback(self, callback: Callable[[bool], Any]) -> None:
+        """Set the callback function invoked after OTP verification (True on success)."""
+        self.otp_result_callback = callback
+
+    def _matches_configured_account(self) -> bool:
+        """Check whether self.current_user matches the configured username or email."""
+        if not self.current_user:
+            return False
+        current_username = getattr(self.current_user, 'username', None)
+        if isinstance(current_username, str) and current_username.lower() == self.username.lower():
+            return True
+        if '@' in self.username:
+            obfuscated = getattr(self.current_user, 'obfuscated_email', None)
+            if isinstance(obfuscated, str) and obfuscated:
+                pattern = re.escape(obfuscated)
+                pattern = re.sub(r'(\\\*)+', '.*', pattern)
+                if re.fullmatch(pattern, self.username, flags=re.IGNORECASE):
+                    return True
+        return False
 
     async def initialize(self) -> AuthResult:
         """Initialize and authenticate with VRChat"""
         # Try to authenticate with saved cookies first
         if await self._try_cookie_auth():
             # Verify the cached session belongs to the configured account
-            if self.current_user.username.lower() != self.username.lower():
+            if not self._matches_configured_account():
                 logger.warning(Messages.Log.USERNAME_MISMATCH.format(
                     self.current_user.username, self.username))
                 await self._invalidate_cookies()
@@ -290,10 +312,14 @@ class VRChatAPI:
                     verify_method(two_factor_auth_code=TwoFactorAuthCode(code=otp))
 
                 logger.info(Messages.Log.TOTP_2FA_SUCCESS if otp_type == "TOTP 2FA" else Messages.Log.EMAIL_2FA_SUCCESS)
+                if self.otp_result_callback:
+                    await self.otp_result_callback(True)
                 return AuthResult(success=True)
             except ApiException as e:
                 if e.status == 400:
                     logger.warning(Messages.Log.TOTP_INVALID)
+                    if self.otp_result_callback:
+                        await self.otp_result_callback(False)
                     continue
                 log_msg = Messages.Log.TOTP_2FA_FAIL if otp_type == "TOTP 2FA" else Messages.Log.EMAIL_2FA_FAIL
                 err_msg = Messages.Error.TOTP_2FA_FAIL if otp_type == "TOTP 2FA" else Messages.Error.EMAIL_2FA_FAIL
@@ -337,7 +363,7 @@ class VRChatAPI:
             self.authenticated = True
 
             # Verify the session belongs to the configured account
-            if self.current_user.username.lower() != self.username.lower():
+            if not self._matches_configured_account():
                 logger.warning(Messages.Log.USERNAME_MISMATCH.format(
                     self.current_user.username, self.username))
                 await self._invalidate_cookies()
