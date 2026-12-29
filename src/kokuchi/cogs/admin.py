@@ -71,8 +71,8 @@ class AdminCog(commands.Cog):
         description="List all scheduled announcements"
     )
     async def list_jobs(self, interaction: discord.Interaction) -> None:
-        """List all scheduled announcements for the current guild"""
-        guild_id = str(interaction.guild.id)
+        """List scheduled announcements for the current guild, or all guilds in DMs."""
+        guild_id = str(interaction.guild.id) if interaction.guild is not None else None
         jobs = self.state_manager.scheduler.list_jobs(guild_id=guild_id)
 
         if not jobs:
@@ -84,18 +84,24 @@ class AdminCog(commands.Cog):
             color=discord.Color.blue()
         )
 
-        gctx = self.state_manager.get_guild_context(guild_id)
         for job in jobs:
             # Trim content if too long
             content = job.content
             if len(content) > 100:
                 content = content[:97] + "..."
 
+            gctx = self.state_manager.get_guild_context(job.guild_id)
             has_calendar = gctx.state.has_calendar_event(job.message_id)
             calendar_indicator = " 📅" if has_calendar else ""
+            if guild_id is None:
+                guild = self.bot.get_guild(int(job.guild_id))
+                guild_label = guild.name if guild is not None else job.guild_id
+                value = f"Guild: {guild_label}\nID: {job.id}\n{content}"
+            else:
+                value = f"ID: {job.id}\n{content}"
             embed.add_field(
                 name=f"**{job.title}**{calendar_indicator} — <t:{int(job.timestamp)}:F>",
-                value=f"ID: {job.id}\n{content}",
+                value=value,
                 inline=False
             )
 
